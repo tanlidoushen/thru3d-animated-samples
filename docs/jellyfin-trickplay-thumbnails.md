@@ -1,13 +1,12 @@
 # Scrubber thumbnails (seek-bar previews): Jellyfin Trickplay + Emby ThumbnailSet
 
-Two protocols, one data source. A Jellyfin-compatible server may answer either or both,
-and may be configured to answer only one — so treat a 404 on one path as normal. Both
-were verified 2026-11 against a live server (Stash-Jellyfin-Proxy, serving Stash sprite
-sheets) and against `jellyfin/jellyfin` master
+Two protocol paths over the same sprite data. A Jellyfin-compatible server may answer
+either or both — a 404 on one path says nothing about the other. Checked against
+`jellyfin/jellyfin` master
 (`Jellyfin.Api/Controllers/TrickplayController.cs`, `MediaBrowser.Model/Dto/TrickplayInfoDto.cs`).
 
-Item ids are placeholders (`scene-<id>`). All timings, counts and byte sizes below are
-real measurements.
+Item ids are written as `<itemId>`; the numbers below are fields of the protocol, not
+properties of any particular library.
 
 | | Jellyfin Trickplay | Emby ThumbnailSet |
 |---|---|---|
@@ -22,28 +21,20 @@ also wants to behave natively on Emby servers.
 
 ## 1. Geometry is per item — never hard-coded
 
-The sheet is whatever the server generated: grid, frame count and interval all vary per
-file. Measured across 59 items of one library:
-
-| Frames (`ThumbnailCount`) | Grid (`TileWidth × TileHeight`) | Frame px | Sheet px | Sheet bytes |
-|---|---|---|---|---|
-| 81 | 9 × 9 | 160 × 90 | 1440 × 810 | 581 KB |
-| 196 | 14 × 14 | 160 × 90 | 2240 × 1260 | 1.4 MB |
-| 841 | 29 × 29 | 160 × 90 | **4640 × 2610** | **6.7 MB** |
-
-Range in that sample: 81 … 1296 frames, grids 9×9 … 30×30, interval ≈ 8.9–9.4 s
-(interval ≈ duration / frame count; a server may publish any value). "One 9×9 sheet of
-81 thumbnails" is the smallest common case, not a rule.
+The sheet is whatever the server generated: grid, frame count and interval are all
+per-item values. Read them; assume nothing — no fixed cell size, no square grid, no
+fixed frame count, no fixed interval.
 
 Consequences:
 
-* read `TileWidth`, `TileHeight`, `ThumbnailCount`, `Interval` from the payload — do not
-  assume square grids or 81 frames;
-* a sheet is not fetched per frame: one file is 0.5–7 MB and the 29×29 one decodes to
-  ~36 MB in memory. Fetch it when the pointer/focus enters the bar, keep one decoded
+* read `TileWidth`, `TileHeight`, `ThumbnailCount`, `Interval` from the payload;
+* a sheet is not fetched per frame: one sheet can be several MB and decode to tens of MB
+  in memory. Fetch it when the pointer / gaze / focus enters the bar, keep one decoded
   sheet, drop it on item change;
-* on real Jellyfin `ThumbnailCount` need not equal `TileWidth × TileHeight` (last sheet
-  partially filled), so compute the tile index but clamp the frame.
+* `ThumbnailCount` need not equal `TileWidth × TileHeight` (last sheet partially filled),
+  so compute the tile index but clamp the frame;
+* `Interval` is a published value — derive the frame from it rather than from an assumed
+  step.
 
 ## 2. Jellyfin path (recommended)
 
@@ -53,16 +44,16 @@ Consequences:
 
 ```json
 {
-  "Id": "scene-<id>",
-  "RunTimeTicks": 78790400000,
-  "MediaSources": [ { "Id": "scene-<id>" } ],
+  "Id": "<itemId>",
+  "RunTimeTicks": 10000000000,
+  "MediaSources": [ { "Id": "<mediaSourceId>" } ],
   "Trickplay": {
-    "scene-<id>": {
+    "<mediaSourceId>": {
       "160": {
         "Width": 160, "Height": 90,
-        "TileWidth": 29, "TileHeight": 29,
-        "ThumbnailCount": 841,
-        "Interval": 9343,
+        "TileWidth": 10, "TileHeight": 10,
+        "ThumbnailCount": 100,
+        "Interval": 10000,
         "Bandwidth": 0
       }
     }
@@ -72,10 +63,10 @@ Consequences:
 
 | Field | Meaning |
 |---|---|
-| `Width` / `Height` | one cell in px (160×90 here) |
-| `TileWidth` / `TileHeight` | cells per row × rows in one sheet (29×29 here) |
+| `Width` / `Height` | one cell, in px |
+| `TileWidth` / `TileHeight` | cells per row × rows in one sheet |
 | `ThumbnailCount` | total thumbnails for the item |
-| `Interval` | **milliseconds** per thumbnail (9,343 ms here) |
+| `Interval` | **milliseconds** per thumbnail |
 | `Bandwidth` | informational, bits/s |
 
 * Outer key = **media source id** — use `MediaSources[0].Id` (the playing version), not
@@ -98,8 +89,8 @@ X-Emby-Token: <token>
 #EXT-X-MEDIA-SEQUENCE:1
 #EXT-X-PLAYLIST-TYPE:VOD
 #EXT-X-IMAGES-ONLY
-#EXTINF:7857.463,
-#EXT-X-TILES:RESOLUTION=160x90,LAYOUT=29x29,DURATION=9.343
+#EXTINF:<sheet span in seconds>,
+#EXT-X-TILES:RESOLUTION=<cellW>x<cellH>,LAYOUT=<tileW>x<tileH>,DURATION=<s per thumbnail>
 0.jpg
 #EXT-X-ENDLIST
 ```
@@ -116,14 +107,14 @@ X-Emby-Token: <token>
 ```
 
 * `{tile}` = `frameIndex / (TileWidth * TileHeight)`, from 0.
-* One sheet holds `TileWidth × TileHeight` frames, so the 9×9, 14×14 and 29×29 examples
-  above all serve a single `0.jpg`; out-of-range indexes (`1.jpg`, …) return **404**,
-  exactly like a server with no trickplay.
+* One sheet holds `TileWidth × TileHeight` frames, so a small item serves a single
+  `0.jpg`; out-of-range indexes (`1.jpg`, …) return **404**, exactly like a server with
+  no trickplay.
 * Multi-version items take `?mediaSourceId=`; single-version items ignore it.
-* This server ignores the `{width}` segment (all sheets are native 160 px frames), so
-  use the width key from the DTO rather than inventing one.
-* `content-type: image/jpeg`, `cache-control: public, max-age=86400` — immutable per
-  item, safe to cache.
+* Use the width key from the DTO rather than inventing one — a server may ignore the
+  `{width}` segment and always serve its native size.
+* `content-type: image/jpeg`, typically `cache-control: public, max-age=…` — immutable
+  per item, safe to cache.
 
 ### 2.4 Position → pixel
 
@@ -136,9 +127,6 @@ srcX       = (cell % TileWidth)  * Width
 srcY       = (cell / TileWidth)  * Height
 url        = /Videos/{itemId}/Trickplay/{width}/{tile}.jpg
 ```
-
-Checked against the 29×29 / 841 / 9.343 s example: frame 0 → (0,0); frame 28 →
-(4320,0); frame 29 → (0,90); frame 840 → (4320,2520); frame 841 would be tile 1 → 404.
 
 Whether you sample by pointer position, gaze ray or HUD cursor, map locally — request a
 tile at most once per tile index.
@@ -154,35 +142,34 @@ X-Emby-Token: <token>
 {
   "AspectRatio": 1.7778,
   "Thumbnails": [
-    { "PositionTicks": 0,           "ImageTag": "thumb_0" },
-    { "PositionTicks": 93420000,    "ImageTag": "thumb_1" },
-    { "PositionTicks": 78478470000, "ImageTag": "thumb_840" }
+    { "PositionTicks": 0,          "ImageTag": "thumb_0" },
+    { "PositionTicks": 100000000,  "ImageTag": "thumb_1" },
+    { "PositionTicks": 990000000,  "ImageTag": "thumb_99" }
   ]
 }
 ```
 
 * **JSON list, not an image.** `PositionTicks` = .NET ticks (ms × 10 000); `ImageTag`
   selects the frame.
-* One entry per frame — the same 841 for the 29×29 sheet, i.e. an ~40 KB array where the
-  Jellyfin path needs four numbers in the DTO.
+* One entry per frame — the item's whole frame list as one array, where the Jellyfin path
+  needs a handful of numbers in the DTO.
 * `AspectRatio` = source width / height (4 dp). `"AspectRatio": null` together with
   `"Thumbnails": []` means "no preview for this item": a **200 with an empty list**,
   not a 404.
-* `ETag` + `Cache-Control: public, max-age=86400`; `If-None-Match` yields 304. The ETag
+* `ETag` + `Cache-Control: public, max-age=…`; `If-None-Match` yields 304. The ETag
   changes when frame count or duration changes, so revalidation is safe.
 
 Frame image:
 
 ```
-GET {server}/Items/{itemId}/Images/Thumbnail?maxWidth=400&tag=thumb_840&quality=90
+GET {server}/Items/{itemId}/Images/Thumbnail?maxWidth=400&tag=thumb_99&quality=90
 X-Emby-Token: <token>
 ```
 
-* `content-type: image/jpeg`, 5–6 KB per frame measured: the server crops the sheet and
-  returns the native 160×90 cell (`maxWidth` does not upscale — the source is that
-  small).
+* `content-type: image/jpeg`; the server crops the sheet and returns the native cell —
+  `maxWidth` / `quality` do not upscale.
 * `tag` must be `thumb_{index}` as emitted above; a bare index is a 404.
-* Wrong `tag`, out-of-range index, non-`scene-` id or no sprite → 404.
+* Wrong `tag`, out-of-range index or no sprite → 404.
 
 ## 4. Which path when
 
@@ -193,22 +180,10 @@ X-Emby-Token: <token>
 3. Both 404 when trickplay is disabled server-side or no sprite was generated — fall back
    to a plain progress bar with time labels.
 
-### Why one path can be missing on this server
-
-The server in these measurements serves the same sprite sheets through both protocols,
-but a config key selects which ones it advertises:
-
-| `trickplay_mode` | `Trickplay` in DTO + `/Videos/…/Trickplay` | `/Items/…/ThumbnailSet` + `Images/Thumbnail` |
-|---|---|---|
-| `both` (default) | yes | yes |
-| `jellyfin` | yes | 404 (and no ThumbnailSet) |
-| `emby` | no `Trickplay` key, 404 | yes |
-| `off` | 404 | 404 |
-| missing / invalid value | treated as `both` | treated as `both` |
-
-So "the server has no thumbnails" is not a safe conclusion from one 404: probe the other
-path (or the `Trickplay` key) before giving up. Conversely, when both are offered, use
-only one per playback session — mixed requests just double the server's decode work.
+A 404 on one path is not proof that the server has no thumbnails: a server can expose the
+same sprite data through only one of the two. Probe the `Trickplay` key or the other
+endpoint before giving up. Conversely, when both are offered, use only one per playback
+session — mixed requests just double the server's decode work.
 
 ## 5. Not the same as chapter images
 

@@ -24,19 +24,18 @@ animation rather than a still.
 ## API notes for two related features
 
 Protocol write-ups for Jellyfin-compatible servers, collected while reporting features
-for Thru3D Media Player. Both are standard Jellyfin endpoints (checked against
-`jellyfin/jellyfin` master), measured against a live server that serves this library.
+for Thru3D Media Player. Both are standard Jellyfin endpoints, checked against
+`jellyfin/jellyfin` master; no server-specific or library-specific values are included.
 
 - [`docs/jellyfin-chapter-images.md`](docs/jellyfin-chapter-images.md) —
-  `Chapters[]` on the item DTO, `GET /Items/{id}/Images/Chapter/{index}?tag=…`.
-  Chapter images can themselves be **animated WebP** (60 frames, 640x360), so the
-  animated-image path added for #13 already covers them.
+  `Chapters[]` on the item DTO, `GET /Items/{id}/Images/Chapter/{index}?tag=…`,
+  `ImageTag` vs index, and the fact that the payload may be animated WebP — so the
+  animated-image path added for #13 covers chapter images too.
 - [`docs/jellyfin-trickplay-thumbnails.md`](docs/jellyfin-trickplay-thumbnails.md) —
   the `Trickplay` map on the item DTO and
   `GET /Videos/{id}/Trickplay/{width}/{tile}.jpg`, plus the position → cell mapping.
-  Grid and frame count are per item (measured 9x9/81 up to 29x29/841 frames), and the
-  server also exposes the Emby `ThumbnailSet` variant of the same data — both paths are
-  written up side by side.
+  Grid and frame count are per item, never fixed — read them from the manifest. The
+  Emby `ThumbnailSet` variant of the same data is written up side by side.
 
 Example payloads above use placeholder item ids; no library titles or file paths are
 included.
