@@ -20,3 +20,22 @@ animation rather than a still.
 - 3,084,661 bytes
 - sha256 `a702a5f0fa1d1ca63ee1fc6461201177ff9a9b6d3e0a964865903e241efe97c0`
 - Used as an Emby library cover (hand-made artwork, not camera content)
+
+## API notes for two related features
+
+Protocol write-ups for Jellyfin-compatible servers, collected while reporting features
+for Thru3D Media Player. Both are standard Jellyfin endpoints (checked against
+`jellyfin/jellyfin` master), measured against a live server that serves this library.
+
+- [`docs/jellyfin-chapter-images.md`](docs/jellyfin-chapter-images.md) —
+  `Chapters[]` on the item DTO, `GET /Items/{id}/Images/Chapter/{index}?tag=…`.
+  Chapter images can themselves be **animated WebP** (60 frames, 640x360), so the
+  animated-image path added for #13 already covers them.
+- [`docs/jellyfin-trickplay-thumbnails.md`](docs/jellyfin-trickplay-thumbnails.md) —
+  the `Trickplay` map on the item DTO and
+  `GET /Videos/{id}/Trickplay/{width}/{tile}.jpg`, plus the position → cell mapping
+  and the Emby `ThumbnailSet` alternative.
+
+Example payloads above use placeholder item ids; no library titles or file paths are
+included.
+
