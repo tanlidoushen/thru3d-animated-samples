@@ -33,8 +33,10 @@ for Thru3D Media Player. Both are standard Jellyfin endpoints (checked against
   animated-image path added for #13 already covers them.
 - [`docs/jellyfin-trickplay-thumbnails.md`](docs/jellyfin-trickplay-thumbnails.md) —
   the `Trickplay` map on the item DTO and
-  `GET /Videos/{id}/Trickplay/{width}/{tile}.jpg`, plus the position → cell mapping
-  and the Emby `ThumbnailSet` alternative.
+  `GET /Videos/{id}/Trickplay/{width}/{tile}.jpg`, plus the position → cell mapping.
+  Grid and frame count are per item (measured 9x9/81 up to 29x29/841 frames), and the
+  server also exposes the Emby `ThumbnailSet` variant of the same data — both paths are
+  written up side by side.
 
 Example payloads above use placeholder item ids; no library titles or file paths are
 included.
