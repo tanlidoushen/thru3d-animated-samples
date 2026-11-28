@@ -5,21 +5,22 @@ publishes their geometry; Emby keeps the frames in a BIF file and, separately, l
 positions. A server may answer either or both (an Emby-compatible layer can expose the
 Jellyfin routes, and vice versa), so a 404 on one path says nothing about the other.
 
-Checked against `jellyfin/jellyfin` master
-(`Jellyfin.Api/Controllers/TrickplayController.cs`, `MediaBrowser.Model/Dto/TrickplayInfoDto.cs`)
-and against Emby's published API (`BifService`: `GET /Items/{Id}/ThumbnailSet`,
-`GET /Videos/{Id}/index.bif`; models `RokuMetadataApiThumbnailSetInfo`,
-`RokuMetadataApiThumbnailInfo`).
+Sources: `jellyfin/jellyfin` master (`Jellyfin.Api/Controllers/TrickplayController.cs`,
+`Jellyfin.Server.Implementations/Trickplay/TrickplayManager.cs`,
+`MediaBrowser.Model/Dto/TrickplayInfoDto.cs`) and Emby's REST API reference (`BifService`:
+`GET /Items/{Id}/ThumbnailSet`, `GET /Videos/{Id}/index.bif`). Links in
+[References](#references).
 
 Item ids are written as `<itemId>`; the numbers below are fields of the protocol, not
 properties of any particular library.
 
 | | Jellyfin Trickplay | Emby BIF |
 |---|---|---|
-| Manifest | `Trickplay` map on the item DTO (or `tiles.m3u8`) | `GET /Items/{id}/ThumbnailSet` (JSON positions) |
-| Frames | `GET /Videos/{id}/Trickplay/{w}/{tile}.jpg` — sprite sheet, one grid | `GET /Videos/{id}/index.bif` — one file, all frames + an index |
+| Manifest | `Trickplay` map on the item DTO (or `tiles.m3u8`) | `GET /Items/{id}/ThumbnailSet?Width=` (JSON positions) |
+| Frames | `GET /Videos/{id}/Trickplay/{w}/{tile}.jpg` — sprite sheet, one grid | `GET /Videos/{id}/index.bif?Width=` — one file, all frames + an index |
 | Who cuts | client crops one cell out of the grid | client slices JPEGs out of a byte stream by the index |
-| Frame numbering | `ThumbnailCount` frames inside sheets of `TileWidth × TileHeight` | one index entry per frame; interval in the BIF header |
+| Frame numbering | `ThumbnailCount` frames inside sheets of `TileWidth × TileHeight` | one index entry per frame; frame spacing from the BIF header |
+| Auth | API key / user token (`[Authorize]` on the controller) | user token on both endpoints |
 | Typical clients | Jellyfin web / Streamyfin / Swiftfin | Emby clients (e.g. Yamby in Emby mode) |
 
 A Jellyfin client only needs the left column. The right column matters only if the app
@@ -34,12 +35,13 @@ fixed frame count, no fixed interval.
 Consequences:
 
 * read `TileWidth`, `TileHeight`, `ThumbnailCount`, `Interval` from the Jellyfin payload,
-  and frame count / interval from the BIF header on Emby;
+  and frame count / spacing from the BIF header on Emby;
 * a sheet is not fetched per frame: one sheet can be several MB and decode to tens of MB
   in memory. Fetch it when the pointer / gaze / focus enters the bar, keep one decoded
   sheet, drop it on item change;
-* `ThumbnailCount` need not equal `TileWidth × TileHeight` (last sheet partially filled),
-  so compute the tile index but clamp the frame;
+* `ThumbnailCount` counts only non-black thumbnails, so it need not equal
+  `TileWidth × TileHeight` (the last sheet is partially filled) — compute the tile index
+  but clamp the frame;
 * `Interval` is a published value — derive the frame from it rather than from an assumed
   step.
 
@@ -72,14 +74,17 @@ Consequences:
 |---|---|
 | `Width` / `Height` | one cell, in px |
 | `TileWidth` / `TileHeight` | cells per row × rows in one sheet |
-| `ThumbnailCount` | total thumbnails for the item |
-| `Interval` | **milliseconds** per thumbnail |
-| `Bandwidth` | informational, bits/s |
+| `ThumbnailCount` | total non-black thumbnails for the item |
+| `Interval` | **milliseconds** between thumbnails |
+| `Bandwidth` | peak bandwidth, bits/s (informational) |
 
 * Outer key = **media source id** — use `MediaSources[0].Id` (the playing version), not
   the item id.
-* Inner key = frame **width** as a string; a server may publish several.
-* Present on the detail response; do not rely on it in list responses.
+* Inner key = frame **width** — an `int` in the model, serialized as a JSON object key
+  (so `"160"`); a server may publish several widths.
+* The single-item endpoint builds its DTO with all optional fields enabled, so `Trickplay`
+  is present without asking. In **query/list** responses it is opt-in: pass
+  `fields=Trickplay` (`ItemFields` enum) or the key will be missing.
 * Absent/empty map → no previews; keep the plain bar.
 
 ### 2.2 Playlist (optional)
@@ -91,28 +96,38 @@ X-Emby-Token: <token>
 
 ```
 #EXTM3U
-#EXT-X-TARGETDURATION:1
+#EXT-X-TARGETDURATION:<tile count>
 #EXT-X-VERSION:7
 #EXT-X-MEDIA-SEQUENCE:1
 #EXT-X-PLAYLIST-TYPE:VOD
 #EXT-X-IMAGES-ONLY
-#EXTINF:<sheet span in seconds>,
-#EXT-X-TILES:RESOLUTION=<cellW>x<cellH>,LAYOUT=<tileW>x<tileH>,DURATION=<s per thumbnail>
-0.jpg
+#EXTINF:<frames in this tile × seconds per thumbnail>,
+#EXT-X-TILES:RESOLUTION=<cellW>x<cellH>,LAYOUT=<tileW>x<tileH>,DURATION=<seconds per thumbnail>
+<index>.jpg?MediaSourceId=<id>&ApiKey=<key>
 #EXT-X-ENDLIST
 ```
 
-`RESOLUTION` = one cell, `LAYOUT` = `TileWidth x TileHeight`, `DURATION` = seconds per
-thumbnail, `#EXTINF` = the tile's time span; `application/vnd.apple.mpegurl`.
-Handy when the DTO lacks `Trickplay` (older server) — same numbers.
+* One block per sheet: an item whose `ThumbnailCount` exceeds `TileWidth × TileHeight`
+  gets several `#EXTINF` / `#EXT-X-TILES` / URL groups (index 0, 1, …).
+* `RESOLUTION` = one cell, `LAYOUT` = `TileWidth x TileHeight`, `DURATION` = seconds per
+  thumbnail, `#EXTINF` = that tile's time span (the last tile is shorter when the count
+  does not fill it).
+* Jellyfin writes the **tile count** into `#EXT-X-TARGETDURATION` — do not parse that line
+  as a duration.
+* The tile URLs carry `MediaSourceId` and `ApiKey` as query parameters, so a playlist
+  fetched with a token can be played without extra headers.
+* MIME: `application/vnd.apple.mpegurl`. Handy when the DTO lacks `Trickplay` (older
+  server) — same numbers.
 
 ### 2.3 Tile images
 
 ```
-GET {server}/Videos/{itemId}/Trickplay/{width}/{tile}.jpg
+GET {server}/Videos/{itemId}/Trickplay/{width}/{tile}.jpg[?mediaSourceId=…]
 X-Emby-Token: <token>
 ```
 
+* The controller is `[Authorize]`d: an API key (`?apiKey=` or `X-Emby-Token`) or a user
+  token is required.
 * `{tile}` = `frameIndex / (TileWidth * TileHeight)`, from 0.
 * One sheet holds `TileWidth × TileHeight` frames, so a small item serves a single
   `0.jpg`; out-of-range indexes (`1.jpg`, …) return **404**, exactly like a server with
@@ -145,12 +160,14 @@ Emby does not generate sprite sheets. A video's preview frames live in one BIF f
 through two endpoints of its `BifService`:
 
 ```
-GET {server}/Items/{itemId}/ThumbnailSet?width=320     → JSON, positions only
-GET {server}/Videos/{itemId}/index.bif?width=320       → the BIF file itself
+GET {server}/Items/{itemId}/ThumbnailSet?Width={px}   → JSON, positions only
+GET {server}/Videos/{itemId}/index.bif?Width={px}     → the BIF file itself
 ```
 
-`index.bif` needs no authentication on a stock Emby; `ThumbnailSet` requires a user token
-(`X-Emby-Token`).
+* `Width` is a **required** query parameter on both; `{px}` is the width of the stored
+  frames (e.g. `320`), not a resize request.
+* Both require authentication as a user (`X-Emby-Token`); unauthenticated calls get
+  **401**.
 
 ### 3.1 ThumbnailSet (JSON list of positions)
 
@@ -177,35 +194,41 @@ GET {server}/Videos/{itemId}/index.bif?width=320       → the BIF file itself
 
 ### 3.2 index.bif (where the frames actually are)
 
-Roku BIF container:
+Roku BIF container — little-endian throughout, header fixed at 64 bytes:
 
 | Offset | Size | Content |
 |---|---|---|
 | 0 | 8 | magic `89 42 49 46 0D 0A 1A 0A` (`\x89BIF\r\n\x1a\n`) |
-| 8 | 4 | version, uint32 (little-endian) |
-| 12 | 4 | frame count, uint32 |
-| 16 | 4 | interval in **milliseconds**, uint32 |
-| 20 | 44 | reserved, zero-filled to byte 64 |
-| 64 | 8 × (count + 1) | index: `(frame number uint32, byte offset uint32)` pairs |
-| … | … | the JPEGs, back to back |
+| 8 | 4 | version, uint32 (spec version 0) |
+| 12 | 4 | image count **N**, uint32 |
+| 16 | 4 | timestamp **multiplier** in ms, uint32; `0` means 1000 |
+| 20 | 44 | reserved, must be 0, up to byte 63 |
+| 64 | 8 × (N+1) | index: `(timestamp uint32, absolute byte offset uint32)` per entry |
+| … | … | the JPEGs, adjacent and in index order |
 
-* Entry *i* gives the start of frame *i*; entry *i+1*'s offset is the end of frame *i*;
-  the last (count-th) entry's offset is the end of the file.
+* Frame *i*'s timestamp is `entry[i].timestamp × multiplier` ms; in Emby's files the
+  multiplier carries the spacing between frames (the same value as the `-<interval>` part
+  of the file name), and the timestamps run 0, 1, 2, … So read the multiplier rather than
+  assuming, but `position / spacing` is the same arithmetic.
+* Entry *i* gives the start of frame *i*; entry *i+1*'s offset is the end of frame *i*.
+  The N-th entry is a sentinel: timestamp `0xffffffff`, offset = last byte + 1 (end of
+  file).
 * Each frame is a complete JPEG with its own headers — slice `[offset, nextOffset)` and
   hand it to the decoder as-is. Do not assume a fixed frame size.
-* Header + index is enough to know the count, the interval and every boundary. The
-  endpoint answers `Range`, so reading the first 64 + 8×(count+1) bytes is enough to plan
-  the layout; a whole file is a few MB, so fetching it once per item is also fine.
-* An empty set (header with count 0, nothing after it) means "no previews" — the same
-  answer an id that is not a video gets.
+* Header + index is enough to know the count, the spacing and every boundary. The
+  endpoint answers `Range`, so reading the first `64 + 8×(N+1)` bytes is enough to plan the
+  layout; a whole file is a few MB, so fetching it once per item is also fine.
+* An empty set (header with N = 0, nothing after it) means "no previews" — the same answer
+  an id that is not a video gets.
 
 ### 3.3 Position → frame → JPEG
 
 ```
 positionMs = playback position in ms
-frame      = min(positionMs / intervalMs, count - 1)   // integer division
-start      = entries[frame].offset
-end        = entries[frame + 1].offset
+spacingMs  = entry[1].timestamp * multiplier   (or intervalMs from the file name)
+frame      = min(positionMs / spacingMs, N - 1)   // integer division
+start      = entry[frame].offset
+end        = entry[frame + 1].offset
 jpeg       = bytes[start:end]
 ```
 
@@ -219,7 +242,8 @@ jpeg       = bytes[start:end]
    keep the plain progress bar with time labels.
 
 A 404 on one path is not proof that the server has no thumbnails: a server can expose
-preview data through only one of the two families. Probe the `Trickplay` key or
+preview data through only one of the two families, and even within one family the
+manifest can be present while no images were generated. Probe the `Trickplay` key and
 `index.bif` before giving up. Conversely, when both are offered, use only one per playback
 session — mixed requests just double the server's decode work.
 
@@ -228,3 +252,41 @@ session — mixed requests just double the server's decode work.
 Chapters are discrete markers with their own thumbnails (see
 `jellyfin-chapter-images.md`). They give no continuous scrub preview, and on Jellyfin their
 images can be animated WebP — never feed a chapter image into the scrubber.
+
+## References
+
+Jellyfin:
+
+* API reference (OpenAPI, generated from master):
+  <https://api.jellyfin.org/> — `GET /Videos/{itemId}/Trickplay/{width}/{index}.jpg`,
+  `GET /Videos/{itemId}/Trickplay/{width}/tiles.m3u8`
+* `TrickplayController.cs` (routes, `[Authorize]`, `mediaSourceId`):
+  <https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/TrickplayController.cs>
+* `TrickplayManager.cs` (`GetHlsPlaylist` — `#EXT-X-TILES`, `#EXTINF`,
+  `#EXT-X-TARGETDURATION`, the `ApiKey` in tile URLs):
+  <https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Server.Implementations/Trickplay/TrickplayManager.cs>
+* `TrickplayInfoDto.cs` (field meanings, `Interval` in ms, `Bandwidth` in bits/s):
+  <https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Dto/TrickplayInfoDto.cs>
+* `BaseItemDto.cs` (`Trickplay` = media source id → width → `TrickplayInfoDto`):
+  <https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Dto/BaseItemDto.cs>
+* `ItemFields.cs` (`Trickplay` opt-in for query endpoints):
+  <https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Querying/ItemFields.cs>
+* `DtoService.cs` (manifest attached only when the field is enabled):
+  <https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Dto/DtoService.cs>
+
+Emby:
+
+* REST API reference, `BifService`:
+  <https://dev.emby.media/reference/RestAPI/BifService.html>
+  * `GET /Items/{Id}/ThumbnailSet` — <https://dev.emby.media/reference/RestAPI/BifService/getItemsByIdThumbnailset.html>
+  * `GET /Videos/{Id}/index.bif` — <https://dev.emby.media/reference/RestAPI/BifService/getVideosByIdIndexBif.html>
+* `ThumbnailSetInfo` / `ThumbnailInfo` models (also generated as
+  `RokuMetadataApiThumbnailSetInfo` / `RokuMetadataApiThumbnailInfo`):
+  <https://dev.emby.media/reference/RestAPI/BifService.html>
+
+BIF container:
+
+* Roku BIF file specification and tooling:
+  <https://developer.roku.com/dev/docs/bif-file-creation>
+* The same specification, mirrored in plain markdown (easier to read):
+  <https://github.com/zerorooot/BIFParser>

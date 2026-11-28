@@ -1,23 +1,22 @@
 # Chapter images (Jellyfin / Emby)
 
-How a Jellyfin-compatible client discovers chapters and draws a thumbnail for each one.
-Standard Jellyfin protocol, checked against `jellyfin/jellyfin` master
-(`ImageController.cs`, `MediaBrowser.Model/Entities/ChapterInfo.cs`). Item ids are written
-as `<itemId>`; paths and units are the same on any Jellyfin-compatible server.
+How a client discovers chapters and draws a thumbnail for each one. Standard
+Jellyfin protocol — the same routes are served by Emby. Item ids are written as
+`<itemId>`; paths and units are the same on any Jellyfin-compatible server.
 
 ## 1. Where chapters come from
 
-`GET {server}/Items/{itemId}` — the item DTO carries a `Chapters` array. No extra
-endpoint, no separate request. (Also on `/Users/{userId}/Items/{itemId}`.)
+`GET {server}/Items/{itemId}` — the item DTO carries a `Chapters` array, no extra endpoint.
+Ids and placeholder values below; `Chapters` is a `ChapterInfo[]` on `BaseItemDto`.
 
 ```json
 {
   "Id": "<itemId>",
   "RunTimeTicks": 36000000000,
   "Chapters": [
-    { "StartPositionTicks": 0,          "Name": "Chapter 1", "ImageTag": "chapter_0" },
-    { "StartPositionTicks": 1200000000, "Name": "Chapter 2", "ImageTag": "chapter_1" },
-    { "StartPositionTicks": 2400000000, "Name": "Chapter 3", "ImageTag": "chapter_2" }
+    { "StartPositionTicks": 0,          "Name": "Chapter 1", "ImageTag": "<tag>" },
+    { "StartPositionTicks": 1200000000, "Name": "Chapter 2", "ImageTag": "<tag>" },
+    { "StartPositionTicks": 2400000000, "Name": "Chapter 3", "ImageTag": "<tag>" }
   ]
 }
 ```
@@ -27,10 +26,16 @@ endpoint, no separate request. (Also on `/Users/{userId}/Items/{itemId}`.)
 | `StartPositionTicks` | int64 | start offset in .NET ticks; **seconds = ticks / 10 000 000** (same unit as `RunTimeTicks`) |
 | `Name` | string | label; a server may fall back to a timestamp string (`"0:02:57"`) |
 | `ImageTag` | string \| absent | opaque token for the chapter thumbnail. **Not an index** |
+| `ImageDateModified` | datetime | timestamp of the image, if the server has one |
 | `ImagePath` | string \| absent | server-side file path; irrelevant to a client |
 
-`Chapters` may be absent, empty, or hold a single entry at tick 0 — draw the plain bar
-then.
+* The single-item endpoint builds its DTO with **all optional fields enabled**, so
+  `Chapters` is there without asking for it.
+* In **query/list** responses (`/Items?…`) optional fields are opt-in: add
+  `fields=Chapters` (the `ItemFields` enum) or the array will be missing/empty for a
+  reason that has nothing to do with the item.
+* `Chapters` may be absent, empty, or hold a single entry at tick 0 — draw the plain bar
+  then.
 
 ### Count and spacing are server-determined
 
@@ -48,13 +53,19 @@ GET {server}/Items/{itemId}/Images/Chapter/{index}?tag={ImageTag}&maxWidth={px}&
 X-Emby-Token: <token>
 ```
 
+The route is `/Items/{itemId}/Images/{imageType}/{imageIndex}`; `imageType=Chapter` is a
+member of the server's `ImageType` enum (value 10), and `imageIndex` is required for this
+type — the same route serves `Primary`, `Backdrop`, `Thumb`, … Emby documents the same
+`/Items/{Id}/Images/{Type}/{Index}` shape and the same `Chapter` type.
+
 * `{index}` = position of the chapter in the `Chapters` array (0-based).
-* `{ImageTag}` = that chapter's `ImageTag`. Send it even when `{index}` is correct: the
-  tag is what lets the server serve a changed image and what a client should use as its
-  cache key. Some clients send `0` as the path index for every chapter and rely on `tag`
-  alone, so preferring the tag is the safe server implementation.
-* `maxWidth` / `quality` are hints; a server may ignore them (animated content and
-  server-cropped frames both do).
+* `tag` is an optional **query** parameter (`?tag=`) — the server's docs describe it as
+  "supply the cache tag from the item object to receive strong caching headers", and there
+  is also a positional variant `…/{imageIndex}/{tag}/{format}/{maxWidth}/{maxHeight}/…`.
+  Send it even when `{index}` is correct: it lets the server serve a changed image and is
+  the right cache key for the client.
+* `maxWidth` / `maxHeight` / `width` / `height` / `quality` / `format` are hints;
+  a server may ignore them (animated content and server-cropped frames both do).
 * **Do not cache on `{itemId}` + `{index}` alone** — chapter markers move when the source
   is re-marked.
 
@@ -70,8 +81,8 @@ The payload is **not guaranteed to be a JPEG**: expect `image/jpeg`, `image/png`
 frames). Sniff the response type; a client that only understands stills should show the
 first frame and keep going.
 
-Cache headers differ by server and by image source; do not assume a long `max-age`, and do
-not assume revalidation works.
+Caching differs by server and by image source: with a `tag` the server may send strong
+cache headers, without one it may send none. Do not assume a long `max-age`.
 
 ### Client checklist
 
@@ -86,5 +97,32 @@ not assume revalidation works.
 ## 3. Not the same thing as the scrubber preview
 
 Chapter images are discrete markers. The seek-bar preview is a different protocol with its
-own per-item tile geometry — see `jellyfin-trickplay-thumbnails.md`. A client can ship
-either one independently, but the pair is what makes a player feel complete.
+own per-item geometry — see `jellyfin-trickplay-thumbnails.md`. A client can ship either
+one independently, but the pair is what makes a player feel complete.
+
+## References
+
+Jellyfin:
+
+* API reference (OpenAPI, generated from master):
+  <https://api.jellyfin.org/> — `GET /Items/{itemId}`,
+  `GET /Items/{itemId}/Images/{imageType}/{imageIndex}`
+* `ImageController.cs` (image route, `tag` query parameter, caching):
+  <https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/ImageController.cs>
+* `ImageType.cs` (`Chapter = 10`):
+  <https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Entities/ImageType.cs>
+* `BaseItemDto.Chapters` / `ChapterInfo` (fields, ticks):
+  <https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Dto/BaseItemDto.cs>
+* `ItemFields.cs` (`Chapters`, `Trickplay` — the opt-in fields for query endpoints):
+  <https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Model/Querying/ItemFields.cs>
+* `DtoService.cs` (where `Chapters` / `Trickplay` are attached to the DTO):
+  <https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Dto/DtoService.cs>
+* `DtoOptions.cs` (`new DtoOptions()` = all fields enabled):
+  <https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Controller/Dto/DtoOptions.cs>
+
+Emby:
+
+* Image download guide (`Chapter` image type, index required):
+  <https://dev.emby.media/doc/restapi/Images.html>
+* `ImageService` reference:
+  <https://dev.emby.media/reference/RestAPI/ImageService.html>

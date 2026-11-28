@@ -36,7 +36,8 @@ for Thru3D Media Player. Both are standard Jellyfin endpoints, checked against
   `GET /Videos/{id}/Trickplay/{width}/{tile}.jpg`, plus the position → cell mapping.
   Grid and frame count are per item, never fixed — read them from the manifest. Emby is
   a different path, not the same data: `ThumbnailSet` (positions) plus the BIF file at
-  `GET /Videos/{id}/index.bif`, both written up in the same document.
+  `GET /Videos/{id}/index.bif`, both written up in the same document. Each document ends
+  with the Jellyfin / Emby / Roku sources it was checked against.
 
 Example payloads above use placeholder item ids; no library titles or file paths are
 included.
