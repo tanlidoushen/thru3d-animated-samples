@@ -280,9 +280,9 @@ Emby:
   <https://dev.emby.media/reference/RestAPI/BifService.html>
   * `GET /Items/{Id}/ThumbnailSet` — <https://dev.emby.media/reference/RestAPI/BifService/getItemsByIdThumbnailset.html>
   * `GET /Videos/{Id}/index.bif` — <https://dev.emby.media/reference/RestAPI/BifService/getVideosByIdIndexBif.html>
-* `ThumbnailSetInfo` / `ThumbnailInfo` models (also generated as
-  `RokuMetadataApiThumbnailSetInfo` / `RokuMetadataApiThumbnailInfo`):
-  <https://dev.emby.media/reference/RestAPI/BifService.html>
+* `ThumbnailSetInfo` / `ThumbnailInfo` models — documented on the same `BifService`
+  page (generated clients name them `RokuMetadataApiThumbnailSetInfo` /
+  `RokuMetadataApiThumbnailInfo`)
 
 BIF container:
 
