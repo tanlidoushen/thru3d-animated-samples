@@ -23,21 +23,19 @@ animation rather than a still.
 
 ## API notes for two related features
 
-Protocol write-ups for Jellyfin-compatible servers, collected while reporting features
-for Thru3D Media Player. Both are standard Jellyfin endpoints, checked against
-`jellyfin/jellyfin` master; no server-specific or library-specific values are included.
+Short protocol overviews for two client-side features, collected while reporting for
+Thru3D Media Player. Each one shows only the shape of the endpoints and the pitfalls that
+matter on the client side; the parameters and edge cases are linked to the official
+Jellyfin / Emby documentation rather than repeated here.
 
-- [`docs/jellyfin-chapter-images.md`](docs/jellyfin-chapter-images.md) —
-  `Chapters[]` on the item DTO, `GET /Items/{id}/Images/Chapter/{index}?tag=…`,
-  `ImageTag` vs index, and the fact that the payload may be animated WebP — so the
-  animated-image path added for #13 covers chapter images too.
+- [`docs/jellyfin-chapter-images.md`](docs/jellyfin-chapter-images.md) — `Chapters[]` on
+  the item DTO plus `GET /Items/{id}/Images/Chapter/{index}?tag=…`. Chapter images can
+  themselves be animated WebP, so the animated-image path added for #13 covers them.
 - [`docs/jellyfin-trickplay-thumbnails.md`](docs/jellyfin-trickplay-thumbnails.md) —
-  the `Trickplay` map on the item DTO and
-  `GET /Videos/{id}/Trickplay/{width}/{tile}.jpg`, plus the position → cell mapping.
-  Grid and frame count are per item, never fixed — read them from the manifest. Emby is
-  a different path, not the same data: `ThumbnailSet` (positions) plus the BIF file at
-  `GET /Videos/{id}/index.bif`, both written up in the same document. Each document ends
-  with the Jellyfin / Emby / Roku sources it was checked against.
+  seek-bar previews: Jellyfin `Trickplay` (sprite sheets at
+  `GET /Videos/{id}/Trickplay/{width}/{index}.jpg`, optionally `tiles.m3u8`) and Emby's
+  `ThumbnailSet` + `GET /Videos/{id}/index.bif` (BIF container). Different mechanisms —
+  a 404 on one says nothing about the other.
 
 Example payloads above use placeholder item ids; no library titles or file paths are
 included.
