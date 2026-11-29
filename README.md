@@ -23,19 +23,14 @@ animation rather than a still.
 
 ## API notes for two related features
 
-Short protocol overviews for two client-side features, collected while reporting for
-Thru3D Media Player. Each one shows only the shape of the endpoints and the pitfalls that
-matter on the client side; the parameters and edge cases are linked to the official
-Jellyfin / Emby documentation rather than repeated here.
+Endpoint sketches for two client-side features, collected while reporting for Thru3D
+Media Player. Each file lists the endpoints and links the official documentation for
+parameters and details.
 
-- [`docs/jellyfin-chapter-images.md`](docs/jellyfin-chapter-images.md) — `Chapters[]` on
-  the item DTO plus `GET /Items/{id}/Images/Chapter/{index}?tag=…`. Chapter images can
-  themselves be animated WebP, so the animated-image path added for #13 covers them.
+- [`docs/jellyfin-chapter-images.md`](docs/jellyfin-chapter-images.md) — chapters on the
+  item DTO, `GET /Items/{id}/Images/Chapter/{index}`.
 - [`docs/jellyfin-trickplay-thumbnails.md`](docs/jellyfin-trickplay-thumbnails.md) —
-  seek-bar previews: Jellyfin `Trickplay` (sprite sheets at
-  `GET /Videos/{id}/Trickplay/{width}/{index}.jpg`, optionally `tiles.m3u8`) and Emby's
-  `ThumbnailSet` + `GET /Videos/{id}/index.bif` (BIF container). Different mechanisms —
-  a 404 on one says nothing about the other.
+  seek-bar previews: Jellyfin `Trickplay` tiles, Emby `ThumbnailSet` + `index.bif`.
 
 Example payloads above use placeholder item ids; no library titles or file paths are
 included.
